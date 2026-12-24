@@ -532,11 +532,20 @@ function handleSocketLeaveImmediately(socket) {
 
 io.on('connection', (socket) => {
   socket.on('create_room', (payload, ack) => {
-    const { playerName, clientId } = payload || {};
+    const {
+      playerName,
+      clientId,
+      rotateBanker = false,
+      bankerRoundsPerPlayer = 3,
+    } = payload || {};
     handleSocketLeaveImmediately(socket);
 
     const playerId = String(clientId || socket.id).slice(0, 48);
     const code = generateRoomCode();
+    const clampedRounds = Math.max(
+      1,
+      Math.min(10, Math.round(Number(bankerRoundsPerPlayer) || 3))
+    );
     const hostSeat = createSeat({
       id: playerId,
       socketId: socket.id,
@@ -553,9 +562,14 @@ io.on('connection', (socket) => {
       deck: [],
       players: [hostSeat],
       bankerIndex: 0,
+      rotateBanker: Boolean(rotateBanker),
+      bankerRoundsPerPlayer: clampedRounds,
+      bankerRoundCount: 1,
       activePlayerIndex: null,
       statusMessage: 'Share the room code or invite link with friends!',
+      loans: [],
       timers: [],
+      lastThrowByPlayer: new Map(),
     };
 
     rooms.set(code, room);
@@ -700,7 +714,25 @@ io.on('connection', (socket) => {
       }
     });
 
+    room.bankerRoundCount = 1;
     syncBankerIndex(room);
+    broadcastRoom(room);
+  });
+
+  socket.on('set_banker_rotation', ({ enabled, roundsPerPlayer } = {}) => {
+    const ctx = getBoundContext(socket);
+    if (!ctx || ctx.room.hostId !== ctx.playerId) return;
+    const { room } = ctx;
+
+    if (typeof enabled === 'boolean') {
+      room.rotateBanker = enabled;
+    }
+    if (roundsPerPlayer !== undefined) {
+      room.bankerRoundsPerPlayer = Math.max(
+        1,
+        Math.min(10, Math.round(Number(roundsPerPlayer) || 3))
+      );
+    }
     broadcastRoom(room);
   });
 
@@ -818,6 +850,32 @@ io.on('connection', (socket) => {
     if (!isHostOrBanker) return;
 
     room.roundNumber += 1;
+
+    if (room.rotateBanker && room.players.length >= 2) {
+      const targetRounds = room.bankerRoundsPerPlayer || 3;
+      const currentCount = room.bankerRoundCount || 1;
+      if (currentCount >= targetRounds) {
+        const nextBankerIndex = (room.bankerIndex + 1) % room.players.length;
+        room.players.forEach((p, idx) => {
+          const isNextBanker = idx === nextBankerIndex;
+          p.role = isNextBanker ? 'banker' : 'player';
+          if (isNextBanker) {
+            p.bet = 0;
+            p.betLocked = true;
+          } else {
+            p.bet = clampBet(p.bet || DEFAULT_BET);
+            p.betLocked = p.isBot;
+          }
+        });
+        syncBankerIndex(room);
+        room.bankerRoundCount = 1;
+      } else {
+        room.bankerRoundCount = currentCount + 1;
+      }
+    } else {
+      room.bankerRoundCount = 1;
+    }
+
     enterBettingPhase(room, false);
   });
 
@@ -826,6 +884,8 @@ io.on('connection', (socket) => {
     if (!ctx || ctx.room.hostId !== ctx.playerId) return;
 
     ctx.room.roundNumber = 1;
+    ctx.room.bankerRoundCount = 1;
+    ctx.room.loans = [];
     enterBettingPhase(ctx.room, true);
   });
 
@@ -837,25 +897,195 @@ io.on('connection', (socket) => {
     broadcastRoom(ctx.room);
   });
 
-  socket.on('throw_reaction', ({ kind } = {}) => {
+  socket.on('borrow_money', (payload, ack) => {
     const ctx = getBoundContext(socket);
-    if (!ctx) return;
+    if (!ctx) {
+      ack?.({ ok: false, error: 'Room not found.' });
+      return;
+    }
+
+    const { room, seat: borrower } = ctx;
+    if (room.phase !== 'betting' && room.phase !== 'showdown') {
+      ack?.({ ok: false, error: 'Can only borrow money between rounds.' });
+      return;
+    }
+    if (borrower.score >= 0) {
+      ack?.({ ok: false, error: 'You can only borrow when your cash is negative.' });
+      return;
+    }
+
+    const lenderId = typeof payload?.lenderId === 'string' ? payload.lenderId : '';
+    const lender = room.players.find((p) => p.id === lenderId && p.id !== borrower.id);
+    if (!lender) {
+      ack?.({ ok: false, error: 'Selected lender not found.' });
+      return;
+    }
+
+    const rawAmount = Number(payload?.amount);
+    const roundedAmount = Number.isFinite(rawAmount) ? Math.round(rawAmount / 5) * 5 : 0;
+    if (roundedAmount < 5 || roundedAmount > lender.score) {
+      ack?.({ ok: false, error: `${lender.name} does not have enough cash for that loan.` });
+      return;
+    }
+
+    lender.score -= roundedAmount;
+    borrower.score += roundedAmount;
+
+    if (!Array.isArray(room.loans)) {
+      room.loans = [];
+    }
+
+    const existing = room.loans.find(
+      (l) => l.borrowerId === borrower.id && l.lenderId === lender.id && l.remaining > 0,
+    );
+    if (existing) {
+      existing.amount += roundedAmount;
+      existing.remaining += roundedAmount;
+      existing.borrowerName = borrower.name;
+      existing.lenderName = lender.name;
+    } else {
+      room.loans.push({
+        id: `loan-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        borrowerId: borrower.id,
+        borrowerName: borrower.name,
+        lenderId: lender.id,
+        lenderName: lender.name,
+        amount: roundedAmount,
+        remaining: roundedAmount,
+        createdAt: Date.now(),
+      });
+    }
+
+    room.statusMessage = `${borrower.name} borrowed $${roundedAmount} from ${lender.name}.`;
+    broadcastRoom(room);
+    ack?.({ ok: true });
+  });
+
+  socket.on('repay_loan', (payload, ack) => {
+    const ctx = getBoundContext(socket);
+    if (!ctx) {
+      ack?.({ ok: false, error: 'Room not found.' });
+      return;
+    }
+
+    const { room, seat: borrower } = ctx;
+    if (room.phase !== 'betting' && room.phase !== 'showdown') {
+      ack?.({ ok: false, error: 'Can only repay loans between rounds.' });
+      return;
+    }
+
+    const loanId = typeof payload?.loanId === 'string' ? payload.loanId : '';
+    const loans = Array.isArray(room.loans) ? room.loans : [];
+    const loanIndex = loans.findIndex((l) => l.id === loanId && l.borrowerId === borrower.id);
+    if (loanIndex === -1) {
+      ack?.({ ok: false, error: 'Loan record not found.' });
+      return;
+    }
+
+    const loan = loans[loanIndex];
+    const requested =
+      payload?.amount !== undefined && payload?.amount !== null
+        ? Math.round(Number(payload.amount) / 5) * 5
+        : loan.remaining;
+    const repayAmount = Math.min(loan.remaining, Math.max(5, requested));
+
+    if (!Number.isFinite(repayAmount) || repayAmount <= 0) {
+      ack?.({ ok: false, error: 'Invalid repayment amount.' });
+      return;
+    }
+    if (borrower.score < repayAmount) {
+      ack?.({ ok: false, error: `Not enough cash. Need $${repayAmount} to repay.` });
+      return;
+    }
+
+    borrower.score -= repayAmount;
+    const lender = room.players.find((p) => p.id === loan.lenderId);
+    if (lender) {
+      lender.score += repayAmount;
+    }
+
+    loan.remaining -= repayAmount;
+    if (loan.remaining <= 0) {
+      loans.splice(loanIndex, 1);
+    }
+
+    room.statusMessage = `${borrower.name} paid back $${repayAmount} to ${loan.lenderName}!`;
+    broadcastRoom(room);
+    ack?.({ ok: true });
+  });
+
+  socket.on('throw_reaction', (payload, ack) => {
+    const respond = (result) => {
+      if (typeof ack === 'function') ack(result);
+    };
+
+    const ctx = getBoundContext(socket);
+    if (!ctx) {
+      respond({ ok: false, error: 'Not in a room.' });
+      return;
+    }
+
     const { room, seat } = ctx;
-    if (room.phase !== 'showdown' || !room.bankerInstantOpened) return;
-    if (seat.role === 'banker') return;
-    if (kind !== 'cake' && kind !== 'poop' && kind !== 'banana') return;
+    if (room.phase === 'lobby') {
+      respond({ ok: false, error: 'Start the match before throwing items.' });
+      return;
+    }
+
+    const { kind, targetId } = payload || {};
+    if (kind !== 'cake' && kind !== 'poop' && kind !== 'banana') {
+      respond({ ok: false, error: 'Invalid throwable item.' });
+      return;
+    }
 
     const banker = room.players[room.bankerIndex];
-    if (!banker) return;
+    const target = targetId
+      ? room.players.find((p) => p.id === targetId)
+      : banker;
 
-    broadcastRoom(room, 'reaction_event', {
-      id: `rx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    if (!target) {
+      respond({ ok: false, error: 'Target player not found.' });
+      return;
+    }
+    if (target.id === seat.id) {
+      respond({ ok: false, error: 'Select another player as your target.' });
+      return;
+    }
+
+    const THROW_COOLDOWN_MS = 5000;
+    const THROW_DURATIONS = { banana: 2500, cake: 3000, poop: 3500 };
+    if (!room.lastThrowByPlayer) {
+      room.lastThrowByPlayer = new Map();
+    }
+
+    const now = Date.now();
+    const lastAt = room.lastThrowByPlayer.get(seat.id) || 0;
+    const elapsed = now - lastAt;
+    if (elapsed < THROW_COOLDOWN_MS) {
+      const cooldownMs = THROW_COOLDOWN_MS - elapsed;
+      respond({
+        ok: false,
+        error: `Please wait ${Math.ceil(cooldownMs / 1000)}s before throwing again.`,
+        cooldownMs,
+      });
+      return;
+    }
+
+    room.lastThrowByPlayer.set(seat.id, now);
+
+    const eventPayload = {
+      id: `rx-${now}-${Math.random().toString(36).slice(2, 7)}`,
       kind,
       fromId: seat.id,
       fromName: seat.name,
-      bankerId: banker.id,
-      bankerName: banker.name,
-    });
+      targetId: target.id,
+      targetName: target.name,
+      bankerId: banker ? banker.id : target.id,
+      bankerName: banker ? banker.name : target.name,
+      durationMs: THROW_DURATIONS[kind],
+    };
+
+    broadcastRoom(room, 'reaction_event', eventPayload);
+    respond({ ok: true, cooldownMs: THROW_COOLDOWN_MS, event: eventPayload });
   });
 
   socket.on('disconnect', () => {

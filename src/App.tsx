@@ -28,6 +28,26 @@ export function App() {
     socketId: string;
   } | null>(null);
   const [isMuted, setIsMuted] = useState(false);
+  const [throwEffectsEnabled, setThrowEffectsEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('89legends_throw_fx') !== 'off';
+    } catch {
+      return true;
+    }
+  });
+
+  const handleToggleThrowEffects = () => {
+    setThrowEffectsEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('89legends_throw_fx', next ? 'on' : 'off');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const handleToggleMute = () => {
     setIsMuted((prev) => {
@@ -67,6 +87,8 @@ export function App() {
         mySocketId={onlineSession.socketId}
         isMuted={isMuted}
         onToggleMute={handleToggleMute}
+        throwEffectsEnabled={throwEffectsEnabled}
+        onToggleThrowEffects={handleToggleThrowEffects}
         onLeaveRoom={handleReturnToWelcome}
       />
     );
@@ -78,6 +100,8 @@ export function App() {
         config={config}
         isMuted={isMuted}
         onToggleMute={handleToggleMute}
+        throwEffectsEnabled={throwEffectsEnabled}
+        onToggleThrowEffects={handleToggleThrowEffects}
         onReturnToWelcome={handleReturnToWelcome}
       />
     );

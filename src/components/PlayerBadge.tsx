@@ -1,22 +1,42 @@
 import React from 'react';
-import type { HandEvaluation, Player } from '../types/game';
+import type { HandEvaluation, Player, ReactionKind } from '../types/game';
 import { formatMoney, formatSignedMoney } from '../game/rules89';
 import { useAnimatedScore } from '../hooks/useAnimatedNumber';
 import './PlayerBadge.css';
+import './AvatarAtmosphere.css';
 
 interface PlayerBadgeProps {
   player: Player;
   isActive: boolean;
   handEval: HandEvaluation | null;
+  onOpenThrowMenu?: () => void;
+  throwCooldownSec?: number;
+  impactReaction?: ReactionKind | null;
+  winStreak?: number;
+  roundNumber?: number;
 }
 
 export const PlayerBadge: React.FC<PlayerBadgeProps> = ({
   player,
   isActive,
   handEval,
+  onOpenThrowMenu,
+  throwCooldownSec = 0,
+  impactReaction = null,
+  winStreak = 0,
+  roundNumber = 1,
 }) => {
   const initial = player.name.trim().charAt(0).toUpperCase() || 'P';
   const { displayValue: animatedScore, flash } = useAnimatedScore(player.score);
+
+  const onFire = winStreak >= 2;
+  const isWin = player.lastOutcome === 'win';
+  const floatEmoji =
+    winStreak >= 2 || (isWin && (player.lastRoundDelta ?? 0) >= 50)
+      ? '🔥'
+      : player.lastOutcome === 'loss' || (isWin && (player.lastRoundDelta ?? 0) >= 100)
+        ? '💸'
+        : null;
 
   const deltaText =
     player.lastRoundDelta === null
@@ -29,18 +49,71 @@ export const PlayerBadge: React.FC<PlayerBadgeProps> = ({
         'player-badge',
         isActive ? 'player-badge--active' : '',
         player.lastOutcome ? `player-badge--${player.lastOutcome}` : '',
+        impactReaction ? `player-badge--hit-${impactReaction}` : '',
       ]
         .filter(Boolean)
         .join(' ')}
       data-testid={`player-badge-${player.id}`}
     >
-      <div className="player-badge__avatar" aria-hidden="true">
-        {initial}
+      <div
+        className={`player-badge__avatar-wrap ${
+          onFire ? 'avatar-wrap--on-fire' : ''
+        }`}
+      >
+        {onFire && <span className="avatar-flame-ring" aria-hidden="true" />}
+        <div
+          className={`player-badge__avatar ${
+            isWin ? 'avatar-react--smug' : ''
+          }`}
+          data-avatar-id={player.id}
+          aria-hidden="true"
+        >
+          {initial}
+        </div>
+        {floatEmoji && (
+          <span
+            key={`${roundNumber}-${floatEmoji}-${player.lastOutcome ?? 'live'}`}
+            className="avatar-float-emoji"
+            aria-hidden="true"
+          >
+            {floatEmoji}
+          </span>
+        )}
+        {onOpenThrowMenu && (
+          <button
+            type="button"
+            className={`player-badge__throw-btn ${
+              throwCooldownSec > 0 ? 'player-badge__throw-btn--cooling' : ''
+            }`}
+            data-testid="throw-trigger-self"
+            aria-label="Throw a funny item at an opponent"
+            title={
+              throwCooldownSec > 0
+                ? `Throw cooldown: ${throwCooldownSec}s`
+                : 'Throw Banana, Cake, or Poo at an opponent'
+            }
+            onClick={onOpenThrowMenu}
+          >
+            {throwCooldownSec > 0 ? (
+              <span className="player-badge__throw-cd">{throwCooldownSec}s</span>
+            ) : (
+              <span aria-hidden="true">🎁</span>
+            )}
+          </button>
+        )}
       </div>
 
       <div className="player-badge__info">
         <div className="player-badge__name-row">
           <span className="player-badge__name">{player.name}</span>
+          {onFire && (
+            <span className="streak-pill" title={`${winStreak} win streak`}>
+              <span className="streak-pill__flame" aria-hidden="true">
+                🔥
+              </span>
+              {winStreak}
+            </span>
+          )}
           <span
             className={`role-chip ${
               player.role === 'banker' ? 'role-chip--banker' : 'role-chip--player'

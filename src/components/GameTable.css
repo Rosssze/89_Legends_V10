@@ -664,3 +664,49 @@
   background: rgba(200, 162, 83, 0.18);
   transform: translateY(-1px);
 }
+
+/* Ultimate Throw Attack: Controlled Screen Shake + Brief Camera Zoom */
+.table-felt--impact-banana {
+  animation: tableShakeBanana 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.table-felt--impact-cake {
+  animation: tableShakeCake 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.table-felt--impact-poop {
+  animation: tableShakePoop 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes tableShakeBanana {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  18% { transform: scale(1.016) translate3d(-5px, 3px, 0); }
+  38% { transform: scale(1.018) translate3d(5px, -3px, 0); }
+  62% { transform: scale(1.008) translate3d(-3px, 2px, 0); }
+  100% { transform: scale(1) translate3d(0, 0, 0); }
+}
+
+@keyframes tableShakeCake {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  20% { transform: scale(1.022) translate3d(0, 5px, 0); }
+  45% { transform: scale(1.014) translate3d(-5px, -3px, 0); }
+  70% { transform: scale(1.006) translate3d(4px, 2px, 0); }
+  100% { transform: scale(1) translate3d(0, 0, 0); }
+}
+
+@keyframes tableShakePoop {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  16% { transform: scale(1.024) translate3d(-7px, 5px, 0); }
+  34% { transform: scale(1.02) translate3d(7px, -4px, 0); }
+  54% { transform: scale(1.014) translate3d(-5px, -3px, 0); }
+  76% { transform: scale(1.006) translate3d(4px, 2px, 0); }
+  100% { transform: scale(1) translate3d(0, 0, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .table-felt--impact-banana,
+  .table-felt--impact-cake,
+  .table-felt--impact-poop {
+    animation: none !important;
+  }
+}

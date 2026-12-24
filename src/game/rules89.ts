@@ -14,8 +14,9 @@
  * 8. Players may draw a 3rd card or stand; Banker decides last, then opens.
  * 9. Showdown multipliers (applied to each player's bet):
  *    - Three of a kind (e.g., 3-3-3): 3× payout
- *    - Pair (e.g., 3-3, JJ, QQ, KK): 2× payout
- *    - Same Suit (all 2 cards or all 3 cards same suit): 2× payout
+ *    - 3-card Same Suit (all 3 cards same suit): 3× payout
+ *    - Pair (2-card pair, e.g., 3-3, JJ, QQ, KK): 2× payout
+ *    - 2-card Same Suit (both cards same suit): 2× payout
  *    - Standard win: 1× payout
  * ============================================================================
  */
@@ -122,7 +123,7 @@ export function evaluateHand(hand: CardData[]): HandEvaluation {
   }
   const maxSameRank = Math.max(0, ...rankCounts.values());
 
-  // Same suit across all 2 cards or all 3 cards pays 2×
+  // Same suit: all 3 cards same suit pays 3×; all 2 cards same suit pays 2×
   const isSameSuit =
     hand.length >= 2 && hand.every((card) => card.suit === hand[0].suit);
 
@@ -132,6 +133,9 @@ export function evaluateHand(hand: CardData[]): HandEvaluation {
   if (maxSameRank >= 3) {
     multiplier = 3;
     multiplierBadge = '3× Trips';
+  } else if (hand.length === 3 && isSameSuit) {
+    multiplier = 3;
+    multiplierBadge = '3× Suit';
   } else if (hand.length === 2 && maxSameRank === 2) {
     multiplier = 2;
     multiplierBadge = '2× Pair';
@@ -352,6 +356,28 @@ export function createBettingState(
         ? `Round ${roundNumber} — Players wagered ${formatMoney(totalTableBets)} total. Click Deal Cards when ready.`
         : `Round ${roundNumber} — Place your bet ($${MIN_BET}–$${MAX_BET}), then click Deal Cards.`,
   };
+}
+
+/**
+ * Rotates the Banker role to the next seat clockwise when Banker rotation is enabled.
+ */
+export function rotateBankerPlayers(
+  players: Player[],
+  currentBankerIndex: number
+): { players: Player[]; nextBankerIndex: number } {
+  if (players.length < 2) {
+    return { players, nextBankerIndex: 0 };
+  }
+  const nextBankerIndex = (currentBankerIndex + 1) % players.length;
+  const updated = players.map((p, idx) => {
+    const isNextBanker = idx === nextBankerIndex;
+    return {
+      ...p,
+      role: (isNextBanker ? 'banker' : 'player') as Player['role'],
+      bet: isNextBanker ? 0 : clampBet(p.bet || DEFAULT_BET),
+    };
+  });
+  return { players: updated, nextBankerIndex };
 }
 
 /**

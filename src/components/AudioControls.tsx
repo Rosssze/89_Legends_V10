@@ -9,16 +9,20 @@ import './AudioControls.css';
 interface AudioControlsProps {
   isMuted: boolean;
   onToggleMute: () => void;
+  throwEffectsEnabled?: boolean;
+  onToggleThrowEffects?: () => void;
   onPreviewVictory?: (level: 1 | 2 | 3) => void;
 }
 
 /**
- * Compact header audio button + popover providing separate Sound Effects (SFX)
- * and Background Music toggles & volume sliders while preserving master Mute.
+ * Compact header audio button + popover providing separate Sound Effects (SFX),
+ * Background Music, and Throw Effects toggles while preserving master Mute.
  */
 export const AudioControls: React.FC<AudioControlsProps> = ({
   isMuted,
   onToggleMute,
+  throwEffectsEnabled = true,
+  onToggleThrowEffects,
   onPreviewVictory,
 }) => {
   const [open, setOpen] = useState(false);
@@ -144,6 +148,29 @@ export const AudioControls: React.FC<AudioControlsProps> = ({
               className="audio-slider"
             />
           </div>
+
+          {onToggleThrowEffects && (
+            <div className="audio-row">
+              <div className="audio-row__label">
+                <span>Throw Effects</span>
+                <button
+                  id="throw-effects-toggle-btn"
+                  data-testid="throw-effects-toggle-btn"
+                  type="button"
+                  className={`audio-toggle ${
+                    throwEffectsEnabled ? 'audio-toggle--on' : ''
+                  }`}
+                  aria-pressed={throwEffectsEnabled}
+                  onClick={() => {
+                    onToggleThrowEffects();
+                    if (!isMuted) soundEngine.playButtonClick();
+                  }}
+                >
+                  {throwEffectsEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {onPreviewVictory && (
             <div className="audio-preview-row">

@@ -50,11 +50,11 @@ export interface HandEvaluation {
   isNatural89: boolean;
   /** True when the player must immediately reveal on the initial 2 cards */
   mustRevealImmediately: boolean;
-  /** Payout multiplier if this hand wins (1 = normal, 2 = pair or same suit, 3 = three of a kind) */
+  /** Payout multiplier if this hand wins (1 = normal, 2 = 2-card pair or 2-card same suit, 3 = three of a kind or 3-card same suit) */
   multiplier: 1 | 2 | 3;
   /** Short human-readable label for the hand */
   label: string;
-  /** Short badge for multiplier if > 1 (e.g. "2× Pair", "2× Suit", "3× Trips") */
+  /** Short badge for multiplier if > 1 (e.g. "2× Pair", "2× Suit", "3× Suit", "3× Trips") */
   multiplierBadge: string | null;
 }
 
@@ -84,17 +84,45 @@ export interface GameConfig {
   playerName: string;
   totalPlayers: number; // 2 to 10
   humanRole: PlayerRole;
+  rotateBanker?: boolean;
+  bankerRoundsPerPlayer?: number; // 1 to 10
 }
 
 export type ReactionKind = 'cake' | 'poop' | 'banana';
 
+export interface ThrowCoordinates {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  midX: number;
+  midY: number;
+}
+
 export interface ReactionEvent {
   id: string;
   kind: ReactionKind;
+  fromId: string;
   fromName: string;
+  targetId: string;
   targetName: string;
-  /** True when aimed at the bottom human Banker seat; false when aimed at top opponent Banker seat */
+  /** True when aimed at the bottom human seat; false when aimed at an opponent seat */
   targetIsBottom: boolean;
+  /** Animation duration in milliseconds (banana: 1800, cake: 2200, poop: 2000) */
+  durationMs: number;
+  /** Measured stage-relative coordinates for curved 3D trajectory from sender avatar to target avatar */
+  coords?: ThrowCoordinates;
+}
+
+export interface LoanRecord {
+  id: string;
+  borrowerId: string;
+  borrowerName: string;
+  lenderId: string;
+  lenderName: string;
+  amount: number;
+  remaining: number;
+  createdAt: number;
 }
 
 export interface TableState {

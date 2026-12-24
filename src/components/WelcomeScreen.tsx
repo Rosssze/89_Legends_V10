@@ -43,6 +43,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const [playerName, setPlayerName] = useState(initialConfig.playerName);
   const [totalPlayers, setTotalPlayers] = useState(initialConfig.totalPlayers);
   const [humanRole, setHumanRole] = useState<PlayerRole>(initialConfig.humanRole);
+  const [rotateBanker, setRotateBanker] = useState<boolean>(
+    initialConfig.rotateBanker ?? false
+  );
+  const [bankerRoundsPerPlayer, setBankerRoundsPerPlayer] = useState<number>(
+    initialConfig.bankerRoundsPerPlayer ?? 3
+  );
   const [roomCode, setRoomCode] = useState(initialRoomCode);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -76,6 +82,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       playerName: playerName.trim() || 'Player 1',
       totalPlayers,
       humanRole,
+      rotateBanker,
+      bankerRoundsPerPlayer,
     });
   };
 
@@ -95,7 +103,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
       socket.emit(
         'create_room',
-        { playerName: playerName.trim() || 'Host', clientId },
+        {
+          playerName: playerName.trim() || 'Host',
+          clientId,
+          rotateBanker,
+          bankerRoundsPerPlayer,
+        },
         (res: {
           ok: boolean;
           playerId?: string;
@@ -201,8 +214,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </h1>
         <p className="welcome-panel__subtitle">
           Wager $5–$500 per hand. Beat the Banker with Natural 8 or 9, draw a
-          3rd card, or land Two Face Cards (雙公). Pairs &amp; Same Suit pay 2×;
-          Trips pay 3×.
+          3rd card, or land Two Face Cards (雙公). 2-Card Pairs &amp; 2-Card
+          Same Suit pay 2×; Trips &amp; 3-Card Same Suit pay 3×.
         </p>
 
         {/* Play Mode Switcher: Online Multiplayer vs Solo AI */}
@@ -269,6 +282,79 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 '◌ Connecting to game server… (free servers take ~20s to wake)'}
               {serverStatus === 'offline' &&
                 '✕ Server unavailable — ensure Node Web Service (npm start) is running'}
+            </div>
+
+            <div className="welcome-form__row">
+              <div className="welcome-form__field">
+                <span className="welcome-form__label" id="online-banker-mode-label">
+                  Banker Mode
+                </span>
+                <div
+                  className="role-toggle"
+                  role="group"
+                  aria-labelledby="online-banker-mode-label"
+                >
+                  <button
+                    id="online-banker-fixed-btn"
+                    type="button"
+                    className={`role-toggle__btn ${
+                      !rotateBanker ? 'role-toggle__btn--active' : ''
+                    }`}
+                    onClick={() => setRotateBanker(false)}
+                    aria-pressed={!rotateBanker}
+                  >
+                    Fixed
+                  </button>
+                  <button
+                    id="online-banker-rotate-btn"
+                    type="button"
+                    className={`role-toggle__btn ${
+                      rotateBanker ? 'role-toggle__btn--active' : ''
+                    }`}
+                    onClick={() => setRotateBanker(true)}
+                    aria-pressed={rotateBanker}
+                  >
+                    Rotate 莊
+                  </button>
+                </div>
+              </div>
+
+              <div className="welcome-form__field">
+                <span className="welcome-form__label" id="online-banker-rounds-label">
+                  Rounds / Banker
+                </span>
+                <div
+                  className="stepper"
+                  role="group"
+                  aria-labelledby="online-banker-rounds-label"
+                >
+                  <button
+                    type="button"
+                    className="stepper__btn"
+                    disabled={!rotateBanker || bankerRoundsPerPlayer <= 1}
+                    onClick={() =>
+                      setBankerRoundsPerPlayer((n) => Math.max(1, n - 1))
+                    }
+                    aria-label="Decrease rounds per banker"
+                  >
+                    −
+                  </button>
+                  <span className="stepper__value">
+                    {rotateBanker ? bankerRoundsPerPlayer : '—'}
+                  </span>
+                  <button
+                    type="button"
+                    className="stepper__btn"
+                    disabled={!rotateBanker || bankerRoundsPerPlayer >= 10}
+                    onClick={() =>
+                      setBankerRoundsPerPlayer((n) => Math.min(10, n + 1))
+                    }
+                    aria-label="Increase rounds per banker"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
             </div>
 
             <button
@@ -354,7 +440,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               {/* Role Toggle (Player vs Banker) */}
               <div className="welcome-form__field">
                 <span className="welcome-form__label" id="role-select-label">
-                  Your Role
+                  Starting Role
                 </span>
                 <div
                   className="role-toggle"
@@ -387,6 +473,85 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               </div>
             </div>
 
+            <div className="welcome-form__row">
+              <div className="welcome-form__field">
+                <span className="welcome-form__label" id="solo-banker-mode-label">
+                  Banker Mode
+                </span>
+                <div
+                  className="role-toggle"
+                  role="group"
+                  aria-labelledby="solo-banker-mode-label"
+                >
+                  <button
+                    id="solo-banker-fixed-btn"
+                    type="button"
+                    className={`role-toggle__btn ${
+                      !rotateBanker ? 'role-toggle__btn--active' : ''
+                    }`}
+                    onClick={() => setRotateBanker(false)}
+                    aria-pressed={!rotateBanker}
+                  >
+                    Fixed
+                  </button>
+                  <button
+                    id="solo-banker-rotate-btn"
+                    data-testid="solo-banker-rotate-btn"
+                    type="button"
+                    className={`role-toggle__btn ${
+                      rotateBanker ? 'role-toggle__btn--active' : ''
+                    }`}
+                    onClick={() => setRotateBanker(true)}
+                    aria-pressed={rotateBanker}
+                  >
+                    Rotate 莊
+                  </button>
+                </div>
+              </div>
+
+              <div className="welcome-form__field">
+                <span className="welcome-form__label" id="solo-banker-rounds-label">
+                  Rounds / Banker
+                </span>
+                <div
+                  className="stepper"
+                  role="group"
+                  aria-labelledby="solo-banker-rounds-label"
+                >
+                  <button
+                    id="solo-decrease-banker-rounds-btn"
+                    type="button"
+                    className="stepper__btn"
+                    disabled={!rotateBanker || bankerRoundsPerPlayer <= 1}
+                    onClick={() =>
+                      setBankerRoundsPerPlayer((n) => Math.max(1, n - 1))
+                    }
+                    aria-label="Decrease rounds per banker"
+                  >
+                    −
+                  </button>
+                  <span
+                    className="stepper__value"
+                    data-testid="solo-banker-rounds-value"
+                  >
+                    {rotateBanker ? bankerRoundsPerPlayer : '—'}
+                  </span>
+                  <button
+                    id="solo-increase-banker-rounds-btn"
+                    type="button"
+                    className="stepper__btn"
+                    disabled={!rotateBanker || bankerRoundsPerPlayer >= 10}
+                    onClick={() =>
+                      setBankerRoundsPerPlayer((n) => Math.min(10, n + 1))
+                    }
+                    aria-label="Increase rounds per banker"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <button
               id="start-game-btn"
               type="submit"
@@ -413,7 +578,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </div>
 
         <footer className="welcome-copyright">
-          © 2026 Ross Cheung Man Sze. All rights reserved.
+          © 2026 SCM. All rights reserved.
         </footer>
       </section>
 

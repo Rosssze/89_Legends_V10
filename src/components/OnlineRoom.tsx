@@ -19,12 +19,22 @@ import {
 } from '../game/rules89';
 import { getSocket } from '../network/socketClient';
 import { soundEngine } from '../audio/soundEngine';
+import {
+  THROW_COOLDOWN_MS,
+  THROW_DURATION_MS,
+  THROW_IMPACT_MS,
+  measureThrowCoordinates,
+} from '../game/throwConfig';
 import { PlayingCard } from './PlayingCard';
 import { PlayerBadge } from './PlayerBadge';
 import { OpponentSeat } from './OpponentSeat';
 import { RulesModal } from './RulesModal';
-import { ReactionBar, ReactionOverlay } from './ReactionOverlay';
+import { ReactionBar, ReactionOverlay, ThrowMenu } from './ReactionOverlay';
 import { AudioControls } from './AudioControls';
+import { BankerRotationControl } from './BankerRotationControl';
+import { LoanModal } from './LoanModal';
+import { TableAtmosphere } from './TableAtmosphere';
+import { useWinStreaks } from '../hooks/useWinStreaks';
 import { VictoryCelebration } from './victory/VictoryCelebration';
 import {
   buildVictoryPayload,
@@ -38,6 +48,8 @@ interface OnlineRoomProps {
   mySocketId: string;
   isMuted: boolean;
   onToggleMute: () => void;
+  throwEffectsEnabled: boolean;
+  onToggleThrowEffects: () => void;
   onLeaveRoom: () => void;
 }
 
@@ -90,13 +102,24 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
   mySocketId,
   isMuted,
   onToggleMute,
+  throwEffectsEnabled,
+  onToggleThrowEffects,
   onLeaveRoom,
 }) => {
   const [room, setRoom] = useState<MultiplayerRoomState>(initialRoom);
   const [showRules, setShowRules] = useState(false);
+  const [showLoans, setShowLoans] = useState(false);
   const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [reactions, setReactions] = useState<ReactionEvent[]>([]);
+  const [tableImpactKind, setTableImpactKind] = useState<ReactionKind | null>(null);
+  const [impactedTargets, setImpactedTargets] = useState<Record<string, ReactionKind>>({});
+  const [throwMenuOpen, setThrowMenuOpen] = useState(false);
+  const [throwMenuTargetId, setThrowMenuTargetId] = useState<string | null>(
+    null
+  );
+  const [throwCooldownUntil, setThrowCooldownUntil] = useState(0);
+  const [cooldownNowMs, setCooldownNowMs] = useState(() => Date.now());
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [isActionLock, setIsActionLock] = useState(false);
   const [victoryPayload, setVictoryPayload] = useState<VictoryPayload | null>(
@@ -104,6 +127,88 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
   );
   // Tracks celebrated room+round keys so duplicate broadcasts or reconnects never replay animations
   const celebratedRoundsRef = useRef<Set<string>>(new Set());
+  // Tracks seen throw event IDs to prevent duplicate animations across reconnects/broadcasts
+  const seenReactionIdsRef = useRef<Set<string>>(new Set());
+  const reactionTimersRef = useRef<number[]>([]);
+  const throwEffectsEnabledRef = useRef<boolean>(throwEffectsEnabled);
+
+  useEffect(() => {
+    throwEffectsEnabledRef.current = throwEffectsEnabled;
+  }, [throwEffectsEnabled]);
+
+  useEffect(() => {
+    const timers = reactionTimersRef;
+    return () => {
+      timers.current.forEach((id) => window.clearTimeout(id));
+      timers.current = [];
+    };
+  }, []);
+
+  const seatPlayersForStreaks = useMemo(
+    () => room.players.map((p) => toSeatPlayer(p, p.id === mySocketId)),
+    [room.players, mySocketId],
+  );
+  const winStreaks = useWinStreaks(room.roundNumber, room.phase, seatPlayersForStreaks);
+
+  const natural9PlayerIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const p of room.players) {
+      if (p.revealed && p.hand.length === 2) {
+        const ev = evaluateHand(p.hand);
+        if (ev.isNatural89 && ev.points === 9) {
+          ids.add(p.id);
+        }
+      }
+    }
+    return ids;
+  }, [room.players]);
+
+  useEffect(() => {
+    if (throwCooldownUntil <= 0) return;
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      setCooldownNowMs(now);
+      if (now >= throwCooldownUntil) {
+        window.clearInterval(interval);
+      }
+    }, 250);
+    return () => window.clearInterval(interval);
+  }, [throwCooldownUntil]);
+
+  const throwCooldownSec = Math.max(
+    0,
+    Math.ceil((throwCooldownUntil - cooldownNowMs) / 1000)
+  );
+
+  const handleOpenThrowMenu = (targetId?: string) => {
+    soundEngine.playButtonClick();
+    setThrowMenuTargetId(targetId ?? null);
+    setThrowMenuOpen(true);
+  };
+
+  const handleEmitThrow = (kind: ReactionKind, targetId: string) => {
+    if (!throwEffectsEnabled) return;
+    const now = Date.now();
+    if (now < throwCooldownUntil) return;
+
+    setCooldownNowMs(now);
+    setThrowCooldownUntil(now + THROW_COOLDOWN_MS);
+
+    getSocket().emit(
+      'throw_reaction',
+      { kind, targetId },
+      (res?: { ok: boolean; cooldownMs?: number }) => {
+        if (!res) return;
+        if (!res.ok && res.cooldownMs && res.cooldownMs > 0) {
+          const t = Date.now();
+          setCooldownNowMs(t);
+          setThrowCooldownUntil(t + res.cooldownMs);
+        } else if (!res.ok) {
+          setThrowCooldownUntil(0);
+        }
+      }
+    );
+  };
 
   useEffect(() => {
     if (room.phase !== 'betting' || !room.betDeadline) return;
@@ -149,7 +254,6 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
         return nextRoom;
       });
       if (nextRoom.phase !== 'showdown') {
-        setReactions([]);
         setVictoryPayload(null);
       }
       if (nextRoom.phase === 'betting') {
@@ -170,22 +274,66 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
     const handleReaction = (payload: {
       id: string;
       kind: ReactionKind;
+      fromId?: string;
       fromName: string;
-      bankerId: string;
-      bankerName: string;
+      targetId?: string;
+      targetName?: string;
+      bankerId?: string;
+      bankerName?: string;
+      durationMs?: number;
     }) => {
+      if (!throwEffectsEnabledRef.current) return;
+      if (!payload?.id || seenReactionIdsRef.current.has(payload.id)) return;
+
+      seenReactionIdsRef.current.add(payload.id);
+      if (seenReactionIdsRef.current.size > 48) {
+        const first = seenReactionIdsRef.current.values().next().value;
+        if (first) seenReactionIdsRef.current.delete(first);
+      }
+
+      const targetId = payload.targetId ?? payload.bankerId ?? '';
+      const targetName = payload.targetName ?? payload.bankerName ?? 'Player';
+      const fromId = payload.fromId ?? 'unknown';
+      const targetIsBottom = targetId === mySocketId;
+      const durationMs = payload.durationMs ?? THROW_DURATION_MS[payload.kind];
+      const impactMs = THROW_IMPACT_MS[payload.kind];
+
       soundEngine.playThrowReaction(payload.kind);
+      const coords = measureThrowCoordinates(fromId, targetId, targetIsBottom);
       const ev: ReactionEvent = {
         id: payload.id,
         kind: payload.kind,
+        fromId,
         fromName: payload.fromName,
-        targetName: payload.bankerName,
-        targetIsBottom: payload.bankerId === mySocketId,
+        targetId,
+        targetName,
+        targetIsBottom,
+        durationMs,
+        coords,
       };
-      setReactions((prev) => [...prev.slice(-7), ev]);
-      window.setTimeout(() => {
+
+      setReactions((prev) => [...prev.slice(-5), ev]);
+      const impactTimer = window.setTimeout(() => {
+        setTableImpactKind(payload.kind);
+        setImpactedTargets((prev) => ({ ...prev, [targetId]: payload.kind }));
+        const clearShake = window.setTimeout(() => {
+          setTableImpactKind((curr) => (curr === payload.kind ? null : curr));
+        }, 580);
+        const clearSeat = window.setTimeout(() => {
+          setImpactedTargets((prev) => {
+            if (prev[targetId] !== payload.kind) return prev;
+            const next = { ...prev };
+            delete next[targetId];
+            return next;
+          });
+        }, Math.max(850, durationMs - impactMs));
+        reactionTimersRef.current.push(clearShake, clearSeat);
+      }, impactMs);
+
+      const t = window.setTimeout(() => {
         setReactions((prev) => prev.filter((item) => item.id !== ev.id));
-      }, 2350);
+      }, durationMs + 140);
+      reactionTimersRef.current.push(impactTimer, t);
     };
 
     const attemptRejoin = () => {
@@ -325,7 +473,27 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
             >
               <span>Rules</span>
             </button>
-            <AudioControls isMuted={isMuted} onToggleMute={onToggleMute} />
+            <BankerRotationControl
+              rotateBanker={room.rotateBanker}
+              roundsPerPlayer={room.bankerRoundsPerPlayer}
+              currentBankerRound={room.bankerRoundCount}
+              currentBankerName={
+                room.players[room.bankerIndex]?.name ?? 'Banker'
+              }
+              canEdit={isHost}
+              onChange={(enabled, roundsPerPlayer) =>
+                getSocket().emit('set_banker_rotation', {
+                  enabled,
+                  roundsPerPlayer,
+                })
+              }
+            />
+            <AudioControls
+              isMuted={isMuted}
+              onToggleMute={onToggleMute}
+              throwEffectsEnabled={throwEffectsEnabled}
+              onToggleThrowEffects={onToggleThrowEffects}
+            />
             <button
               id="leave-room-btn"
               type="button"
@@ -455,7 +623,7 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
         </main>
 
         <footer className="table-copyright">
-          © 2026 Ross Cheung Man Sze. All rights reserved.
+          © 2026 SCM. All rights reserved.
         </footer>
 
         {showRules && <RulesModal onClose={() => setShowRules(false)} />}
@@ -514,7 +682,49 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
             <span>Rules</span>
           </button>
 
-          <AudioControls isMuted={isMuted} onToggleMute={onToggleMute} />
+          <button
+            id="loans-btn"
+            type="button"
+            className="btn-table-control header-loans-btn"
+            onClick={() => {
+              soundEngine.playButtonClick();
+              setShowLoans(true);
+            }}
+          >
+            <span aria-hidden="true">💳</span>
+            <span className="btn-label">Loans</span>
+            {(room.loans ?? []).some((l) => l.borrowerId === mySocketId && l.remaining > 0) && (
+              <span className="header-loans-badge">
+                $
+                {(room.loans ?? [])
+                  .filter((l) => l.borrowerId === mySocketId && l.remaining > 0)
+                  .reduce((sum, l) => sum + l.remaining, 0)}
+              </span>
+            )}
+          </button>
+
+          <BankerRotationControl
+            rotateBanker={room.rotateBanker}
+            roundsPerPlayer={room.bankerRoundsPerPlayer}
+            currentBankerRound={room.bankerRoundCount}
+            currentBankerName={
+              room.players[room.bankerIndex]?.name ?? 'Banker'
+            }
+            canEdit={isHost}
+            onChange={(enabled, roundsPerPlayer) =>
+              getSocket().emit('set_banker_rotation', {
+                enabled,
+                roundsPerPlayer,
+              })
+            }
+          />
+
+          <AudioControls
+            isMuted={isMuted}
+            onToggleMute={onToggleMute}
+            throwEffectsEnabled={throwEffectsEnabled}
+            onToggleThrowEffects={onToggleThrowEffects}
+          />
 
           {isHost && (
             <button
@@ -546,24 +756,40 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
 
       <main className="table-frame">
         <div className="table-bumper">
-          <div className={`table-felt table-felt--${densityTier}`}>
+          <div
+            className={`table-felt table-felt--${densityTier} ${
+              tableImpactKind ? `table-felt--impact-${tableImpactKind}` : ''
+            }`}
+          >
             <div className="table-felt__inlay" aria-hidden="true">
               <span className="table-felt__watermark">89</span>
             </div>
+
+            <TableAtmosphere />
 
             {/* Other Players */}
             <section
               className={`opponents-grid opponents-grid--${densityTier}`}
               aria-label="Other players"
             >
-              {opponents.map((seat) => (
-                <OpponentSeat
-                  key={seat.id}
-                  player={toSeatPlayer(seat, false)}
-                  isActive={room.activePlayerId === seat.id}
-                  compact={isCompactOpponents}
-                />
-              ))}
+              {opponents.map((seat) => {
+                const otherHasNat9 =
+                  natural9PlayerIds.size > 0 &&
+                  Array.from(natural9PlayerIds).some((id) => id !== seat.id);
+                return (
+                  <OpponentSeat
+                    key={seat.id}
+                    player={toSeatPlayer(seat, false)}
+                    isActive={room.activePlayerId === seat.id}
+                    compact={isCompactOpponents}
+                    onOpenThrowMenu={handleOpenThrowMenu}
+                    impactReaction={impactedTargets[seat.id] ?? null}
+                    winStreak={winStreaks[seat.id] ?? 0}
+                    roundNumber={room.roundNumber}
+                    otherPlayerHasNatural9={otherHasNat9}
+                  />
+                );
+              })}
             </section>
 
             {/* Center Arena */}
@@ -722,6 +948,20 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
                           </button>
                         )}
 
+                        {me.score < 0 && (
+                          <button
+                            id="borrow-money-btn"
+                            type="button"
+                            className="btn-action borrow-money-btn"
+                            onClick={() => {
+                              soundEngine.playButtonClick();
+                              setShowLoans(true);
+                            }}
+                          >
+                            💳 Borrow Money
+                          </button>
+                        )}
+
                         {me.score < MIN_BET && (
                           <button
                             id="topup-btn"
@@ -788,11 +1028,28 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
                             bankerName={
                               room.players[room.bankerIndex]?.name || 'Banker'
                             }
-                            onThrow={(kind) =>
-                              getSocket().emit('throw_reaction', { kind })
-                            }
+                            cooldownSec={throwCooldownSec}
+                            disabled={!throwEffectsEnabled}
+                            onThrow={(kind) => {
+                              const banker = room.players[room.bankerIndex];
+                              if (banker) handleEmitThrow(kind, banker.id);
+                            }}
                           />
                         )}
+
+                      {room.phase === 'showdown' && me && me.score < 0 && (
+                        <button
+                          id="borrow-money-showdown-btn"
+                          type="button"
+                          className="btn-action borrow-money-btn"
+                          onClick={() => {
+                            soundEngine.playButtonClick();
+                            setShowLoans(true);
+                          }}
+                        >
+                          💳 Borrow Money
+                        </button>
+                      )}
 
                       {room.phase === 'showdown' && canControlRound && (
                         <button
@@ -822,8 +1079,8 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
               />
             )}
 
-            {/* Flying Cakes / Poop / Bananas Overlay */}
-            <ReactionOverlay reactions={reactions} />
+            {/* 3D Flying Banana / Cake / Poo Overlay */}
+            {throwEffectsEnabled && <ReactionOverlay reactions={reactions} />}
 
             {/* Your Seat (Bottom) */}
             {mySeatPlayer && (
@@ -840,6 +1097,9 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
                           card={card}
                           interactive={card.faceUp}
                           selected={selectedCardId === card.id}
+                          goldenShine={Boolean(
+                            mySeatPlayer.revealed && myHandEval?.isNatural89
+                          )}
                           onClick={(clicked) => {
                             soundEngine.playButtonClick();
                             setSelectedCardId((prev) =>
@@ -867,6 +1127,11 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
                 player={mySeatPlayer}
                 isActive={isMyTurn || room.phase === 'betting'}
                 handEval={myHandEval}
+                onOpenThrowMenu={() => handleOpenThrowMenu()}
+                throwCooldownSec={throwCooldownSec}
+                impactReaction={impactedTargets[mySeatPlayer.id] ?? null}
+                winStreak={winStreaks[mySeatPlayer.id] ?? 0}
+                roundNumber={room.roundNumber}
               />
             </section>
             )}
@@ -886,10 +1151,46 @@ export const OnlineRoom: React.FC<OnlineRoomProps> = ({
         >
           📖 Game Rules · 遊戲規則 · 游戏规则
         </button>
-        <span>© 2026 Ross Cheung Man Sze. All rights reserved.</span>
+        <span>© 2026 SCM. All rights reserved.</span>
       </footer>
 
+      {throwMenuOpen && (
+        <ThrowMenu
+          targets={opponents.map((p) => ({
+            id: p.id,
+            name: p.name,
+            role: p.role,
+          }))}
+          initialTargetId={throwMenuTargetId}
+          cooldownSec={throwCooldownSec}
+          throwEffectsEnabled={throwEffectsEnabled}
+          onEnableThrowEffects={onToggleThrowEffects}
+          onThrow={handleEmitThrow}
+          onClose={() => setThrowMenuOpen(false)}
+        />
+      )}
+
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+
+      {showLoans && mySeatPlayer && (
+        <LoanModal
+          myId={mySeatPlayer.id}
+          myName={mySeatPlayer.name}
+          myScore={mySeatPlayer.score}
+          players={room.players.map((p) => toSeatPlayer(p, p.id === mySocketId))}
+          loans={room.loans ?? []}
+          canTransact={room.phase === 'betting' || room.phase === 'showdown'}
+          onBorrow={(lenderId, amount) => {
+            soundEngine.playButtonClick();
+            getSocket().emit('borrow_money', { lenderId, amount });
+          }}
+          onRepay={(loanId, amount) => {
+            soundEngine.playButtonClick();
+            getSocket().emit('repay_loan', { loanId, amount });
+          }}
+          onClose={() => setShowLoans(false)}
+        />
+      )}
     </div>
   );
 };

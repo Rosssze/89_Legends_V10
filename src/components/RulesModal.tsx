@@ -56,7 +56,7 @@ const RULES_CONTENT: Record<RulesLang, RulesCopy> = {
       },
       {
         title: '6. Win Multipliers',
-        body: '3× for Three of a Kind (e.g. 3-3-3) · 2× for a 2-Card Pair (e.g. 3-3, JJ, QQ, KK — a pair inside 3 cards pays 1×) · 2× if all 2 or all 3 cards share the same suit (♦♦ or ♥♥♥) · 1× normal win (Tie = $0).',
+        body: '3× for Three of a Kind (e.g. 3-3-3) or 3 cards of the same suit (♥♥♥) · 2× for a 2-Card Pair (e.g. 3-3, JJ, QQ, KK — a pair inside 3 cards pays 1×) or 2 cards of the same suit (♦♦) · 1× normal win (Tie = $0).',
       },
     ],
   },
@@ -97,7 +97,7 @@ const RULES_CONTENT: Record<RulesLang, RulesCopy> = {
       },
       {
         title: '6. 贏錢賠率',
-        body: '三條（如 3-3-3）賠 3 倍 · 兩張一對（如兩張 3、JJ、QQ、KK；三張牌入面有一對只賠 1 倍）賠 2 倍 · 同花（2 張同花或 3 張同花）賠 2 倍 · 普通贏 1 倍（打和唔輸唔贏）。',
+        body: '三條（如 3-3-3）或 3 張同花（♥♥♥）賠 3 倍 · 兩張一對（如兩張 3、JJ、QQ、KK；三張牌入面有一對只賠 1 倍）或 2 張同花（♦♦）賠 2 倍 · 普通贏 1 倍（打和唔輸唔贏）。',
       },
     ],
   },
@@ -138,7 +138,7 @@ const RULES_CONTENT: Record<RulesLang, RulesCopy> = {
       },
       {
         title: '6. 赢钱倍率',
-        body: '三条（如 3-3-3）赔 3 倍 · 两张对子（如两张 3、JJ、QQ、KK；三张牌里含对子只赔 1 倍）赔 2 倍 · 同花（2 张同花或 3 张同花）赔 2 倍 · 普通赢 1 倍（平局不输不赢）。',
+        body: '三条（如 3-3-3）或 3 张同花（♥♥♥）赔 3 倍 · 两张对子（如两张 3、JJ、QQ、KK；三张牌里含对子只赔 1 倍）或 2 张同花（♦♦）赔 2 倍 · 普通赢 1 倍（平局不输不赢）。',
       },
     ],
   },
@@ -239,7 +239,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
         </ol>
 
         <p className="rules-modal__copyright">
-          © 2026 Ross Cheung Man Sze. All rights reserved.
+          © 2026 SCM. All rights reserved.
         </p>
       </div>
     </div>

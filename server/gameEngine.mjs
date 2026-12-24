@@ -84,6 +84,9 @@ export function evaluateHand(hand) {
   if (maxSameRank >= 3) {
     multiplier = 3;
     multiplierBadge = '3× Trips';
+  } else if (hand.length === 3 && isSameSuit) {
+    multiplier = 3;
+    multiplierBadge = '3× Suit';
   } else if (hand.length === 2 && maxSameRank === 2) {
     multiplier = 2;
     multiplierBadge = '2× Pair';
@@ -196,8 +199,12 @@ export function serializeRoomForViewer(room, viewerId) {
     roundNumber: room.roundNumber,
     deckCount: room.deck.length,
     bankerIndex: room.bankerIndex,
+    rotateBanker: Boolean(room.rotateBanker),
+    bankerRoundsPerPlayer: room.bankerRoundsPerPlayer ?? 3,
+    bankerRoundCount: room.bankerRoundCount ?? 1,
     betDeadline: room.betDeadline ?? null,
     bankerInstantOpened: Boolean(room.bankerInstantOpened),
+    loans: room.loans ?? [],
     activePlayerId:
       room.activePlayerIndex !== null && room.players[room.activePlayerIndex]
         ? room.players[room.activePlayerIndex].id

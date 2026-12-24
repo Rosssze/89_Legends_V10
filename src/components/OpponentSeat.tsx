@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Player } from '../types/game';
+import type { Player, ReactionKind } from '../types/game';
 import {
   evaluateHand,
   formatMoney,
@@ -8,21 +8,54 @@ import {
 import { useAnimatedScore } from '../hooks/useAnimatedNumber';
 import { PlayingCard } from './PlayingCard';
 import './OpponentSeat.css';
+import './AvatarAtmosphere.css';
 
 interface OpponentSeatProps {
   player: Player;
   isActive: boolean;
   compact: boolean;
+  onOpenThrowMenu?: (targetId: string) => void;
+  impactReaction?: ReactionKind | null;
+  winStreak?: number;
+  roundNumber?: number;
+  otherPlayerHasNatural9?: boolean;
 }
 
 export const OpponentSeat: React.FC<OpponentSeatProps> = ({
   player,
   isActive,
   compact,
+  onOpenThrowMenu,
+  impactReaction = null,
+  winStreak = 0,
+  roundNumber = 1,
+  otherPlayerHasNatural9 = false,
 }) => {
   const showEval = player.revealed && player.hand.length >= 2;
   const handEval = showEval ? evaluateHand(player.hand) : null;
   const { displayValue: animatedScore, flash } = useAnimatedScore(player.score);
+  const initial = player.name.trim().charAt(0).toUpperCase() || 'P';
+
+  const isWin = player.lastOutcome === 'win';
+  const isBigLoss =
+    player.lastOutcome === 'loss' &&
+    (player.lastRoundDelta ?? 0) <= -Math.max(50, player.bet * 2);
+  const showSweatDrop = otherPlayerHasNatural9 && !isWin;
+  const onFire = winStreak >= 2;
+
+  const avatarReactClass = isBigLoss
+    ? 'avatar-react--angry'
+    : isWin
+      ? 'avatar-react--smug'
+      : '';
+
+  const floatEmoji = showSweatDrop
+    ? '😱'
+    : winStreak >= 2 || (isWin && (player.lastRoundDelta ?? 0) >= 50)
+      ? '🔥'
+      : player.lastOutcome === 'loss' || (isWin && (player.lastRoundDelta ?? 0) >= 100)
+        ? '💸'
+        : null;
 
   const deltaText =
     player.lastRoundDelta === null
@@ -37,15 +70,67 @@ export const OpponentSeat: React.FC<OpponentSeatProps> = ({
         isActive ? 'opp-seat--active' : '',
         player.role === 'banker' ? 'opp-seat--banker' : '',
         player.lastOutcome ? `opp-seat--${player.lastOutcome}` : '',
+        impactReaction ? `opp-seat--hit-${impactReaction}` : '',
       ]
         .filter(Boolean)
         .join(' ')}
       data-testid={`opponent-seat-${player.id}`}
     >
-      {/* Header Row: Name, Role Tag, Money Balance */}
+      {/* Header Row: Avatar + Throw Button, Name, Role Tag, Money Balance */}
       <div className="opp-seat__header">
         <div className="opp-seat__identity">
+          <div
+            className={`opp-seat__avatar-wrap ${
+              onFire ? 'avatar-wrap--on-fire' : ''
+            }`}
+          >
+            {onFire && <span className="avatar-flame-ring" aria-hidden="true" />}
+            <span
+              className={`opp-seat__avatar ${
+                player.role === 'banker' ? 'opp-seat__avatar--banker' : ''
+              } ${avatarReactClass}`}
+              data-avatar-id={player.id}
+              aria-hidden="true"
+            >
+              {initial}
+            </span>
+            {showSweatDrop && (
+              <span className="avatar-sweat-drop" aria-hidden="true" />
+            )}
+            {floatEmoji && (
+              <span
+                key={`${roundNumber}-${floatEmoji}-${player.lastOutcome ?? 'live'}`}
+                className="avatar-float-emoji"
+                aria-hidden="true"
+              >
+                {floatEmoji}
+              </span>
+            )}
+            {onOpenThrowMenu && (
+              <button
+                type="button"
+                className="avatar-throw-btn"
+                data-testid={`throw-trigger-${player.id}`}
+                aria-label={`Throw item at ${player.name}`}
+                title={`Throw Banana, Cake, or Poo at ${player.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenThrowMenu(player.id);
+                }}
+              >
+                <span aria-hidden="true">🎁</span>
+              </button>
+            )}
+          </div>
           <span className="opp-seat__name">{player.name}</span>
+          {onFire && (
+            <span className="streak-pill" title={`${winStreak} win streak`}>
+              <span className="streak-pill__flame" aria-hidden="true">
+                🔥
+              </span>
+              {winStreak}
+            </span>
+          )}
           {player.role === 'banker' && (
             <span className="role-chip role-chip--banker" title="Banker / 莊家">
               莊 Banker
@@ -71,7 +156,11 @@ export const OpponentSeat: React.FC<OpponentSeatProps> = ({
               className="opp-seat__card-slot"
               style={{ zIndex: index + 1 }}
             >
-              <PlayingCard card={card} animation="deal-to-opponent" />
+              <PlayingCard
+                card={card}
+                animation="deal-to-opponent"
+                goldenShine={Boolean(handEval?.isNatural89)}
+              />
             </div>
           ))
         ) : (
